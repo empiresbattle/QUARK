@@ -8,7 +8,7 @@
 ## Token Details
 - **Name:** QUARK
 - **Symbol:** QRK
-- **Address:** [`EQDPcsUQojf-CrUnwBvToqVO4ssGokM7rU_1Xcor9AwBIALh`](https://tonviewer.com/EQDPcsUQojf-CrUnwBvToqVO4ssGokM7rU_1Xcor9AwBIALh)
+- **Address:** 
 
 ## Websites
 - 🌍 [Empire's Battle](https://empiresbattle.com)
