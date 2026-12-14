@@ -1,0 +1,51 @@
+// QUARK v2 — Jetton Minter
+// base types: https://github.com/ton-blockchain/ton/blob/master/crypto/block/block.tlb
+// Номера новых операций = crc32(схема) & 0x7fffffff.
+
+// storage (save_data в jetton-minter.fc)
+storage#_ total_supply:Grams admin_address:MsgAddress next_admin_address:MsgAddress
+          mint_closed:Bool max_supply:Grams
+          content:^Cell jetton_wallet_code:^Cell = Storage;
+
+// ---- операции v1 (номера сохранены)
+
+internal_transfer query_id:uint64 amount:VarUInteger 16 from:MsgAddress response_address:MsgAddress forward_ton_amount:VarUInteger 16 forward_payload:Either Cell ^Cell = InternalTransferMsg;
+
+// admin; v2: master_msg обязан быть internal_transfer, total_supply + amount <= max_supply (если max_supply > 0), выпуск не закрыт
+mint#15 query_id:uint64 to_address:MsgAddress amount:VarUInteger 16 master_msg:^InternalTransferMsg = InternalMsgBody;
+
+burn_notification query_id:uint64 amount:VarUInteger 16 sender:MsgAddress response_destination:MsgAddress = InternalMsgBody;
+
+provide_wallet_address query_id:uint64 owner_address:MsgAddress include_owner_address:Bool = InternalMsgBody;
+
+// admin; v2: только назначает кандидата, права переходят после claim_admin. addr_none — отменить кандидата
+change_admin#3 query_id:uint64 new_admin_address:MsgAddress = InternalMsgBody;
+
+// admin
+change_content#4 query_id:uint64 new_content:^Cell = InternalMsgBody;
+
+// ---- новые операции v2
+
+// от кандидата (next_admin)
+claim_admin#56c97402 query_id:uint64 = InternalMsgBody;
+
+// admin; необратимо: admin и next_admin становятся addr_none
+drop_admin#2845f8b4 query_id:uint64 = InternalMsgBody;
+
+// admin; status: 0 — снять, 1 — исходящие, 2 — входящие, 3 — полная. Кошелёк создаётся, если его нет.
+lock_wallet#19a14adf query_id:uint64 owner:MsgAddress status:uint4 response_destination:MsgAddress = InternalMsgBody;
+
+// admin; мастер отправляет burn на кошелёк владельца, total_supply уменьшается по burn_notification
+force_burn#348aa5dd query_id:uint64 owner:MsgAddress amount:VarUInteger 16 response_destination:MsgAddress = InternalMsgBody;
+
+// admin; необратимо
+close_mint#6ab49706 query_id:uint64 = InternalMsgBody;
+
+// admin; на мастере остаётся 0.01 TON
+withdraw_tons#6d8e5e3c query_id:uint64 = InternalMsgBody;
+
+// ---- get-методы
+// get_jetton_data() -> (total_supply, mintable, admin_address, content, jetton_wallet_code)
+//   mintable = -1, если выпуск не закрыт и администратор не сброшен
+// get_wallet_address(owner_address) -> jetton_wallet_address
+// get_minter_state() -> (total_supply, max_supply, mint_closed, admin_address, next_admin_address)

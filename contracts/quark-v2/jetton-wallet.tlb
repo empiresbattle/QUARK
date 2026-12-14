@@ -1,0 +1,26 @@
+// QUARK v2 — Jetton Wallet
+// base types: https://github.com/ton-blockchain/ton/blob/master/crypto/block/block.tlb
+
+// storage (save_data в jetton-wallet.fc). Отличие от v1 — поле status в начале.
+// status: бит 0 — исходящие заблокированы, бит 1 — входящие заблокированы
+storage#_ status:uint4 balance:Grams owner_address:MsgAddressInt jetton_master_address:MsgAddressInt jetton_wallet_code:^Cell = Storage;
+
+// ---- операции TEP-74 (как в v1)
+
+// от владельца; v2: отказ 710, если исходящие заблокированы
+transfer query_id:uint64 amount:VarUInteger 16 destination:MsgAddress response_destination:MsgAddress custom_payload:Maybe ^Cell forward_ton_amount:VarUInteger 16 forward_payload:Either Cell ^Cell = InternalMsgBody;
+
+// от владельца (v2: отказ 710 при блокировке исходящих) или от мастера (force_burn, без проверки блокировок)
+burn query_id:uint64 amount:VarUInteger 16 response_destination:MsgAddress custom_payload:Maybe ^Cell = InternalMsgBody;
+
+// от мастера или кошелька того же токена; v2: при блокировке входящих перевод от кошелька отклоняется (711, bounce)
+internal_transfer query_id:uint64 amount:VarUInteger 16 from:MsgAddress response_address:MsgAddress forward_ton_amount:VarUInteger 16 forward_payload:Either Cell ^Cell = InternalMsgBody;
+
+burn_notification query_id:uint64 amount:VarUInteger 16 sender:MsgAddress response_destination:MsgAddress = InternalMsgBody;
+
+// ---- новая операция v2 (только от мастера, иначе 712)
+set_status#50452911 query_id:uint64 status:uint4 response_destination:MsgAddress = InternalMsgBody;
+
+// ---- get-методы
+// get_wallet_data() -> (balance, owner_address, jetton_master_address, jetton_wallet_code)   — TEP-74
+// get_status() -> status

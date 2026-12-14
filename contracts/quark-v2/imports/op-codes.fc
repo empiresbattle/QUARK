@@ -1,0 +1,23 @@
+;; ---- Стандартные операции TEP-74 (без изменений относительно QUARK v1) ----
+int op::transfer() asm "0xf8a7ea5 PUSHINT";
+int op::transfer_notification() asm "0x7362d09c PUSHINT";
+int op::internal_transfer() asm "0x178d4519 PUSHINT";
+int op::excesses() asm "0xd53276db PUSHINT";
+int op::burn() asm "0x595f07bc PUSHINT";
+int op::burn_notification() asm "0x7bdd97de PUSHINT";
+
+;; ---- Minter: операции QUARK v1 (номера сохранены) ----
+int op::mint() asm "21 PUSHINT";
+int op::change_admin() asm "3 PUSHINT";     ;; в v2: только назначает кандидата (next_admin)
+int op::change_content() asm "4 PUSHINT";
+
+;; ---- Minter: новые операции QUARK v2 (crc32 схем из jetton-minter.tlb & 0x7fffffff) ----
+int op::claim_admin() asm "0x56c97402 PUSHINT";    ;; кандидат принимает права администратора
+int op::drop_admin() asm "0x2845f8b4 PUSHINT";     ;; необратимый отказ от прав администратора
+int op::lock_wallet() asm "0x19a14adf PUSHINT";    ;; установить статус блокировки кошелька владельца
+int op::force_burn() asm "0x348aa5dd PUSHINT";     ;; сжечь токены на кошельке владельца (решение администратора)
+int op::close_mint() asm "0x6ab49706 PUSHINT";     ;; необратимо закрыть выпуск новых токенов
+int op::withdraw_tons() asm "0x6d8e5e3c PUSHINT";  ;; вывести накопившиеся на мастере TON администратору
+
+;; ---- Wallet: новая операция QUARK v2 (принимается только от мастера) ----
+int op::set_status() asm "0x50452911 PUSHINT";

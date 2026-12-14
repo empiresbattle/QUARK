@@ -1,0 +1,23 @@
+;; Коды ошибок. Номера QUARK v1 сохранены, новые — с 76 (мастер) и 710 (кошелёк).
+
+;; minter
+const int error::not_admin = 73;                 ;; v1
+const int error::not_valid_wallet = 74;          ;; v1: burn_notification не от jetton-кошелька
+const int error::discovery_fee_not_matched = 75; ;; v1
+const int error::mint_closed = 76;               ;; выпуск закрыт навсегда (close_mint)
+const int error::max_supply_exceeded = 77;       ;; превышен потолок эмиссии
+const int error::invalid_mint_payload = 78;      ;; master_msg при mint должен быть internal_transfer
+const int error::not_next_admin = 79;            ;; claim_admin не от назначенного кандидата
+const int error::invalid_status = 80;            ;; статус блокировки вне диапазона 0..3
+
+;; wallet
+const int error::not_owner = 705;                ;; v1
+const int error::balance_error = 706;            ;; v1
+const int error::not_valid_sender = 707;         ;; v1 (кошелёк/мастер) и нехватка TON при burn
+const int error::empty_forward_payload = 708;    ;; v1
+const int error::not_enough_ton = 709;           ;; v1
+const int error::outgoing_locked = 710;          ;; исходящие переводы и сжигание владельцем заблокированы
+const int error::incoming_locked = 711;          ;; входящие переводы заблокированы
+const int error::not_master = 712;               ;; set_status/принудительный burn не от мастера
+
+const int error::unknown_op = 0xffff;            ;; v1

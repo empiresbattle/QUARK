@@ -1,0 +1,305 @@
+;; QUARK v2 — Jetton Minter (discoverable: TEP-74 + TEP-89)
+;;
+;; Основан на jetton-minter.fc QUARK v1 (github.com/empiresbattle/QUARK,
+;; on-chain code_hash mg+Y3W+/Il7vgWXk5kQX7pMffuoABlNDnntdzcBkTNY=).
+;; Выпуск, сжигание и provide_wallet_address работают как в v1. Добавлено:
+;;   * lock_wallet  — блокировка/разблокировка кошелька любого владельца (исходящие, входящие, оба);
+;;                    работает и для ещё не созданного кошелька (он создаётся уже заблокированным);
+;;   * force_burn   — сжигание токенов на кошельке владельца по решению администратора;
+;;   * close_mint   — необратимое закрытие выпуска (после миграции);
+;;   * max_supply   — потолок эмиссии, задаётся при деплое (0 — без потолка);
+;;   * двухшаговая смена администратора (change_admin -> claim_admin) и drop_admin;
+;;   * проверка, что master_msg при mint — internal_transfer, и откат total_supply при bounce выпуска;
+;;   * withdraw_tons — вывод накопившихся на мастере TON администратору.
+
+#pragma version >=0.4.0;
+
+#include "imports/stdlib.fc";
+#include "imports/params.fc";
+#include "imports/op-codes.fc";
+#include "imports/errors.fc";
+#include "imports/jetton-utils.fc";
+#include "imports/discovery-params.fc";
+
+;; 6905(computational_gas_price) * 1000(cur_gas_price) = 6905000 ~= 0.01 TON (как в v1)
+const int provide_address_gas_consumption = 10000000;
+;; неснижаемый остаток TON на мастере при withdraw_tons
+const int min_tons_for_storage = 10000000;
+
+{-
+  storage#_ total_supply:Coins admin_address:MsgAddress next_admin_address:MsgAddress
+            mint_closed:Bool max_supply:Coins
+            content:^Cell jetton_wallet_code:^Cell = Storage;
+-}
+
+global int storage::total_supply;
+global slice storage::admin;
+global slice storage::next_admin;
+global int storage::mint_closed;   ;; 0 или 1
+global int storage::max_supply;    ;; 0 — без потолка
+global cell storage::content;
+global cell storage::wallet_code;
+
+slice addr_none() asm "b{00} PUSHSLICE";
+
+() load_data() impure inline {
+    slice ds = get_data().begin_parse();
+    storage::total_supply = ds~load_coins();
+    storage::admin = ds~load_msg_addr();
+    storage::next_admin = ds~load_msg_addr();
+    storage::mint_closed = ds~load_uint(1);
+    storage::max_supply = ds~load_coins();
+    storage::content = ds~load_ref();
+    storage::wallet_code = ds~load_ref();
+}
+
+() save_data() impure inline {
+    set_data(begin_cell()
+            .store_coins(storage::total_supply)
+            .store_slice(storage::admin)
+            .store_slice(storage::next_admin)
+            .store_uint(storage::mint_closed, 1)
+            .store_coins(storage::max_supply)
+            .store_ref(storage::content)
+            .store_ref(storage::wallet_code)
+            .end_cell()
+    );
+}
+
+int is_admin?(slice sender_address) inline {
+    ;; если администратор сброшен (addr_none), отправитель с ним не совпадёт никогда
+    return equal_slices(sender_address, storage::admin);
+}
+
+;; Сообщение на jetton-кошелёк владельца owner_address.
+;; with_state_init? = true — кошелёк будет создан, если его ещё нет.
+() send_to_wallet(slice owner_address, cell body, int ton_amount, int mode, int with_state_init?) impure {
+    cell state_init = calculate_jetton_wallet_state_init(owner_address, my_address(), storage::wallet_code);
+    slice wallet_address = calculate_jetton_wallet_address(state_init);
+    var msg = begin_cell()
+            .store_uint(0x18, 6)
+            .store_slice(wallet_address)
+            .store_coins(ton_amount);
+    if (with_state_init?) {
+        msg = msg.store_uint(4 + 2 + 1, 1 + 4 + 4 + 64 + 32 + 1 + 1 + 1)
+                .store_ref(state_init)
+                .store_ref(body);
+    } else {
+        msg = msg.store_uint(1, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                .store_ref(body);
+    }
+    send_raw_message(msg.end_cell(), mode);
+}
+
+() send_excesses(slice to_address, int query_id, int mode) impure {
+    var msg = begin_cell()
+            .store_uint(0x10, 6) ;; nobounce
+            .store_slice(to_address)
+            .store_coins(0)
+            .store_uint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+            .store_uint(op::excesses(), 32)
+            .store_uint(query_id, 64);
+    send_raw_message(msg.end_cell(), mode);
+}
+
+() recv_internal(int msg_value, cell in_msg_full, slice in_msg_body) impure {
+    if (in_msg_body.slice_empty?()) { ;; пополнение баланса TON
+        return ();
+    }
+    slice cs = in_msg_full.begin_parse();
+    int flags = cs~load_uint(4);
+
+    if (flags & 1) {
+        ;; v2: если сообщение выпуска (internal_transfer) вернулось, токены не были выпущены —
+        ;; откатываем total_supply. Остальные возвраты игнорируются, как в v1.
+        in_msg_body~skip_bits(32); ;; 0xFFFFFFFF
+        if (in_msg_body~load_uint(32) == op::internal_transfer()) {
+            in_msg_body~skip_bits(64); ;; query_id
+            int jetton_amount = in_msg_body~load_coins();
+            load_data();
+            storage::total_supply -= jetton_amount;
+            save_data();
+        }
+        return ();
+    }
+    slice sender_address = cs~load_msg_addr();
+    cs~load_msg_addr(); ;; skip dst
+    cs~load_coins(); ;; skip value
+    cs~skip_bits(1); ;; skip extracurrency collection
+    cs~load_coins(); ;; skip ihr_fee
+    int fwd_fee = cs~load_coins(); ;; we use message fwd_fee for estimation of provide_wallet_address cost
+
+    int op = in_msg_body~load_uint(32);
+    int query_id = in_msg_body~load_uint(64);
+
+    load_data();
+
+    {-
+      mint#15 query_id:uint64 to_address:MsgAddress amount:Coins master_msg:^InternalTransferMsg = InternalMsgBody;
+    -}
+    if (op == op::mint()) {
+        throw_unless(error::not_admin, is_admin?(sender_address));
+        throw_if(error::mint_closed, storage::mint_closed);
+        slice to_address = in_msg_body~load_msg_addr();
+        force_chain(to_address);
+        int amount = in_msg_body~load_coins();
+        cell master_msg = in_msg_body~load_ref();
+        slice master_msg_cs = master_msg.begin_parse();
+        throw_unless(error::invalid_mint_payload, master_msg_cs~load_uint(32) == op::internal_transfer());
+        master_msg_cs~skip_bits(64); ;; query_id
+        int jetton_amount = master_msg_cs~load_coins();
+        int new_supply = storage::total_supply + jetton_amount;
+        if (storage::max_supply > 0) {
+            throw_if(error::max_supply_exceeded, new_supply > storage::max_supply);
+        }
+        send_to_wallet(to_address, master_msg, amount, 1, true); ;; pay transfer fees separately, revert on errors
+        storage::total_supply = new_supply;
+        save_data();
+        return ();
+    }
+
+    if (op == op::burn_notification()) {
+        int jetton_amount = in_msg_body~load_coins();
+        slice from_address = in_msg_body~load_msg_addr();
+        throw_unless(error::not_valid_wallet,
+                equal_slices(calculate_user_jetton_wallet_address(from_address, my_address(), storage::wallet_code), sender_address)
+        );
+        storage::total_supply -= jetton_amount;
+        save_data();
+        slice response_address = in_msg_body~load_msg_addr();
+        if (response_address.preload_uint(2) != 0) {
+            send_excesses(response_address, query_id, 2 + 64);
+        }
+        return ();
+    }
+
+    if (op == op::provide_wallet_address()) {
+        throw_unless(error::discovery_fee_not_matched, msg_value > fwd_fee + provide_address_gas_consumption);
+
+        slice owner_address = in_msg_body~load_msg_addr();
+        int include_address? = in_msg_body~load_uint(1);
+
+        cell included_address = include_address?
+                ? begin_cell().store_slice(owner_address).end_cell()
+                : null();
+
+        var msg = begin_cell()
+                .store_uint(0x18, 6)
+                .store_slice(sender_address)
+                .store_coins(0)
+                .store_uint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                .store_uint(op::take_wallet_address(), 32)
+                .store_uint(query_id, 64);
+
+        if (is_resolvable?(owner_address)) {
+            msg = msg.store_slice(calculate_user_jetton_wallet_address(owner_address, my_address(), storage::wallet_code));
+        } else {
+            msg = msg.store_uint(0, 2); ;; addr_none
+        }
+        send_raw_message(msg.store_maybe_ref(included_address).end_cell(), 64);
+        return ();
+    }
+
+    ;; ---------- Дальше — только операции администратора (и claim_admin) ----------
+
+    {- claim_admin query_id:uint64 = InternalMsgBody; — от назначенного кандидата -}
+    if (op == op::claim_admin()) {
+        throw_unless(error::not_next_admin, equal_slices(sender_address, storage::next_admin));
+        storage::admin = storage::next_admin;
+        storage::next_admin = addr_none();
+        save_data();
+        return ();
+    }
+
+    throw_unless(error::not_admin, is_admin?(sender_address));
+
+    {- lock_wallet query_id:uint64 owner:MsgAddress status:uint4 response_destination:MsgAddress = InternalMsgBody; -}
+    if (op == op::lock_wallet()) {
+        slice owner_address = in_msg_body~load_msg_addr();
+        force_chain(owner_address);
+        int new_status = in_msg_body~load_uint(4);
+        throw_unless(error::invalid_status, new_status <= status::max);
+        slice response_address = in_msg_body~load_msg_addr();
+        cell body = begin_cell()
+                .store_uint(op::set_status(), 32)
+                .store_uint(query_id, 64)
+                .store_uint(new_status, 4)
+                .store_slice(response_address)
+                .end_cell();
+        send_to_wallet(owner_address, body, 0, 64, true); ;; со state_init: кошелёк создаётся, если его нет
+        return ();
+    }
+
+    {- force_burn query_id:uint64 owner:MsgAddress amount:Coins response_destination:MsgAddress = InternalMsgBody; -}
+    if (op == op::force_burn()) {
+        slice owner_address = in_msg_body~load_msg_addr();
+        force_chain(owner_address);
+        int jetton_amount = in_msg_body~load_coins();
+        slice response_address = in_msg_body~load_msg_addr();
+        cell body = begin_cell()
+                .store_uint(op::burn(), 32)
+                .store_uint(query_id, 64)
+                .store_coins(jetton_amount)
+                .store_slice(response_address)
+                .store_uint(0, 1) ;; custom_payload: none
+                .end_cell();
+        ;; total_supply уменьшится, когда кошелёк пришлёт burn_notification
+        send_to_wallet(owner_address, body, 0, 64, false);
+        return ();
+    }
+
+    {- change_admin#3 query_id:uint64 new_admin_address:MsgAddress = InternalMsgBody; — только назначает кандидата -}
+    if (op == op::change_admin()) {
+        storage::next_admin = in_msg_body~load_msg_addr();
+        save_data();
+        return ();
+    }
+
+    {- drop_admin query_id:uint64 = InternalMsgBody; — необратимо -}
+    if (op == op::drop_admin()) {
+        storage::admin = addr_none();
+        storage::next_admin = addr_none();
+        save_data();
+        return ();
+    }
+
+    {- close_mint query_id:uint64 = InternalMsgBody; — необратимо -}
+    if (op == op::close_mint()) {
+        storage::mint_closed = 1;
+        save_data();
+        return ();
+    }
+
+    {- change_content#4 query_id:uint64 new_content:^Cell = InternalMsgBody; -}
+    if (op == op::change_content()) {
+        storage::content = in_msg_body~load_ref();
+        save_data();
+        return ();
+    }
+
+    {- withdraw_tons query_id:uint64 = InternalMsgBody; -}
+    if (op == op::withdraw_tons()) {
+        raw_reserve(min_tons_for_storage, 2);
+        send_excesses(sender_address, query_id, 128 + 2);
+        return ();
+    }
+
+    throw(error::unknown_op);
+}
+
+(int, int, slice, cell, cell) get_jetton_data() method_id {
+    load_data();
+    int mintable = ((storage::mint_closed == 0) & (storage::admin.preload_uint(2) != 0)) ? -1 : 0;
+    return (storage::total_supply, mintable, storage::admin, storage::content, storage::wallet_code);
+}
+
+slice get_wallet_address(slice owner_address) method_id {
+    load_data();
+    return calculate_user_jetton_wallet_address(owner_address, my_address(), storage::wallet_code);
+}
+
+;; v2: (total_supply, max_supply, mint_closed, admin, next_admin)
+(int, int, int, slice, slice) get_minter_state() method_id {
+    load_data();
+    return (storage::total_supply, storage::max_supply, storage::mint_closed, storage::admin, storage::next_admin);
+}
