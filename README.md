@@ -1,86 +1,96 @@
 # QUARK (QRK)
 
-![QUARK Logo](https://yellow-narrow-turkey-189.mypinata.cloud/ipfs/bafkreigu3xti73ge2xeejjzimysgk6sczrcxwwil6sgtwbilifnmy24vx4)
+<img src="https://yellow-narrow-turkey-189.mypinata.cloud/ipfs/bafkreigu3xti73ge2xeejjzimysgk6sczrcxwwil6sgtwbilifnmy24vx4" alt="QUARK logo" width="96">
 
-## Description
-💎 **QUARK** — is the in-game currency and serves as a part of economy of the game. The player can mine it through virtual mining in Empire's Battle universe. 🚀🔥
+QUARK (QRK) is the in-game currency of [Empire's Battle](https://empiresbattle.com). Players earn QRK through virtual mining in the game.
 
-## Token Details
-- **Name:** QUARK
-- **Symbol:** QRK
-- **Address:** 
+## Current token on TON mainnet
 
-## Смарт-контракт
+**[View the QUARK v2 master contract on Tonviewer](https://tonviewer.com/EQC6Yf3gvRmtUfGE35dG5HWz4qCKKfJQBmEoXCFDDWiPOY6F)**
 
-QUARK — jetton в сети TON: стандарты TEP-74 и TEP-89, метаданные хранятся в контракте (TEP-64), язык FunC. В репозитории две версии контракта.
+| Property | Value |
+| --- | --- |
+| Jetton master address | `EQC6Yf3gvRmtUfGE35dG5HWz4qCKKfJQBmEoXCFDDWiPOY6F` |
+| Name | QUARK |
+| Symbol | QRK |
+| Decimals | 9 |
+| Maximum supply | 21,000,000 QRK |
 
-| Путь | Что это |
-|---|---|
-| `contracts/quark-v2/` | QUARK v2: мастер и кошелёк, схемы TL-B |
-| `contracts/v1-original/` | QUARK v1: исходники первого контракта без изменений. Компилируются ровно в код, развёрнутый в сети: мастер `mg+Y3W+/Il7vgWXk5kQX7pMffuoABlNDnntdzcBkTNY=`, кошелёк `vrBoPr64kn/p/I7AoYvH3ReJlomCWhIeq0bFo6hg0M4=` |
-| `wrappers/` | обёртки TypeScript: сообщения и get-методы контракта |
-| `tests/` | 36 тестов в песочнице (`@ton/sandbox`): контракт v2, скрипты деплоя и администрирования, совпадение исходников v1 с кодом в сети |
-| `scripts/` | деплой (`deployQuarkV2`) и операции администратора (`admin`) через Blueprint |
-| `metadata/quark-v2.json` | метаданные токена, которые записываются в контракт при деплое |
+Use the master address above to identify QUARK v2. Each holder has a separate jetton wallet contract that records their QRK balance.
 
-### Что умеет QUARK v2
+## Smart contracts
 
-Переводы, сжигание и discovery работают как в v1. Добавлено:
+The contracts are written in FunC. They implement jetton transfers and burns (TEP-74), wallet discovery (TEP-89), and on-chain token metadata (TEP-64).
 
-- **Блокировка кошелька** (`lock_wallet`, только администратор):
-  - `1` — исходящие: владелец не может переводить и сжигать;
-  - `2` — входящие: переводы от других кошельков отклоняются и возвращаются отправителю, выпуск от мастера проходит;
-  - `3` — полная блокировка;
-  - `0` — снять блокировку.
+| Path | Contents |
+| --- | --- |
+| [`contracts/quark-v2/`](contracts/quark-v2/) | Current master and wallet contracts, including TL-B message schemas |
+| [`contracts/v1-original/`](contracts/v1-original/) | Archived, unmodified source of the original QUARK contracts |
+| [`wrappers/`](wrappers/) | TypeScript helpers for building messages and calling get methods |
+| [`tests/`](tests/) | Sandbox tests for v2, deployment and administration scripts, and checks against the original v1 code hashes |
+| [`scripts/`](scripts/) | Blueprint scripts for deployment and administration |
+| [`metadata/quark-v2.json`](metadata/quark-v2.json) | Token metadata that the deployment script stores on-chain |
 
-  Работает и для адреса, у которого ещё нет кошелька: кошелёк создаётся сразу заблокированным.
-- **Принудительное сжигание** (`force_burn`, только администратор): сжигает токены на кошельке владельца даже при блокировке, `total_supply` уменьшается.
-- **Закрытие выпуска навсегда** (`close_mint`) и **потолок эмиссии** `max_supply`, который задаётся при деплое и потом не меняется.
-- **Двухшаговая смена администратора:** `change_admin` назначает кандидата, `claim_admin` с адреса кандидата передаёт права. Есть необратимый `drop_admin`.
-- **Защита учёта:** при выпуске `master_msg` обязан быть `internal_transfer`; если сообщение выпуска вернулось, `total_supply` откатывается.
-- **`withdraw_tons`:** вывод накопившихся на мастере TON администратору.
+### Wallet restrictions
 
-Кошельки токена в TON — отдельные контракты, поэтому блокировка ставится на каждый кошелёк отдельно: единого флага, который останавливает все переводы сразу, в контракте нет.
+The administrator can use `lock_wallet` to set restrictions on an individual QRK wallet. If the wallet does not yet exist, the master deploys it with the requested restrictions. There is no global transfer switch.
 
-Коды ошибок: `contracts/quark-v2/imports/errors.fc`. Схемы сообщений: `contracts/quark-v2/*.tlb`.
+| Status | Effect |
+| --- | --- |
+| `0` | Removes all restrictions on the wallet. |
+| `1` | Prevents the holder from transferring or burning QRK. |
+| `2` | Rejects transfers from other holders and returns the tokens to the sender. |
+| `3` | Applies both incoming and outgoing restrictions. |
 
-### Сборка и проверка
+The wallet can still receive newly minted QRK from the master under any of these restrictions. The administrator can also use `force_burn` to burn QRK from a restricted wallet, reducing `total_supply`.
 
-Нужен Node.js 20 или новее.
+### Supply and administration
 
-```powershell
+- **Supply cap.** The deployer sets `max_supply` once at deployment. The current mainnet cap is 21,000,000 QRK. For a new deployment, a value of `0` means no cap.
+- **Minting.** The administrator can permanently disable minting with `close_mint`. The master requires an `internal_transfer` message in `master_msg` and reverses the increase in `total_supply` if the mint message bounces.
+- **Administrator transfer.** The current administrator nominates a successor with `change_admin`. The nominee must call `claim_admin` to accept the role.
+- **Renouncing control.** `drop_admin` permanently clears both the administrator and the pending nominee. Any wallet restrictions still in place can no longer be lifted.
+- **TON withdrawal.** `withdraw_tons` sends accumulated TON to the administrator and reserves 0.01 TON for storage.
+
+See the [error codes](contracts/quark-v2/imports/errors.fc) and the TL-B schemas for the [master](contracts/quark-v2/jetton-minter.tlb) and [wallet](contracts/quark-v2/jetton-wallet.tlb).
+
+## Build and test
+
+Use Node.js 20 or later. From the repository root, run the following commands.
+
+```sh
 npm ci
 npm run build
 npm test
 ```
 
-`npm run build` компилирует v2 компилятором FunC 0.4.6 и пишет результат в `build/`. Code hash этой версии кода:
+The build uses FunC 0.4.6 and writes the compiled v2 contracts to `build/`. The tests use `@ton/sandbox` and verify that the original v1 source compiles to the deployed v1 code.
 
-- мастер: `gVQvtyyq4IevFCTd6PBvtasKdlpe1m1yrQTcsCamMoc=`
-- кошелёк: `YfKzEtWvqceQZ0P4NVLEaC5tebBhU/GtE6TuHUTpvpo=`
+### Contract code hashes
 
-### Деплой и операции администратора
+Compare these Base64-encoded code hashes with the compiled contracts to verify the version.
 
-```powershell
+| Version | Contract | Code hash |
+| --- | --- | --- |
+| v2 (current) | Master | `gVQvtyyq4IevFCTd6PBvtasKdlpe1m1yrQTcsCamMoc=` |
+| v2 (current) | Wallet | `YfKzEtWvqceQZ0P4NVLEaC5tebBhU/GtE6TuHUTpvpo=` |
+| v1 (archived) | Master | `mg+Y3W+/Il7vgWXk5kQX7pMffuoABlNDnntdzcBkTNY=` |
+| v1 (archived) | Wallet | `vrBoPr64kn/p/I7AoYvH3ReJlomCWhIeq0bFo6hg0M4=` |
+
+## Deployment and administration
+
+The examples use TON testnet and TonConnect. To use mainnet, replace `--testnet` with `--mainnet` and verify the network and destination address before signing.
+
+```sh
 npx blueprint run deployQuarkV2 --testnet --tonconnect
 npx blueprint run admin --testnet --tonconnect
 ```
 
-Для основной сети вместо `--testnet` указывается `--mainnet`.
+- [`deployQuarkV2`](scripts/deployQuarkV2.ts) prompts for the administrator address and supply cap. It displays the proposed master address and both code hashes before asking for confirmation.
+- [`admin`](scripts/admin.ts) reads the master and holder wallet state. It supports wallet restrictions, forced burns, administrator changes, metadata updates, TON withdrawals, permanent mint closure, and renouncing administrator rights. For multisig review, it can print the destination, TON amount, and Base64 payload without sending a transaction.
 
-- `deployQuarkV2` спрашивает адрес администратора и потолок эмиссии, показывает адрес будущего мастера и оба code hash и после подтверждения разворачивает мастер.
-- `admin` показывает состояние мастера и кошелька владельца и выполняет операции администратора: блокировку и её снятие, принудительное сжигание, смену администратора, обновление метаданных, вывод TON, закрытие выпуска, отказ от прав. Любую операцию можно не отправлять, а вывести как сообщение (адрес, сумма, payload) — например, для заказа в мультиподписи.
+## Game and community
 
-## Websites
-- 🌍 [Empire's Battle](https://empiresbattle.com)
-- 🤖 [Telegram Bot](https://t.me/EmpiresBattleBot)
-
-## Social Media
-- 💬 [Telegram Chat](https://t.me/empiresbattle_chat)
-- 📩 [Telegram Support](https://t.me/empiresbattle_support_bot)
-- 🐦 [Twitter (X)](https://x.com/EmpiresBattle)
-- 📺 [YouTube](https://www.youtube.com/@empiresbattle)
-- 📸 [Instagram](https://www.instagram.com/empiresbattle)
-- 🇷🇺 [VK](https://vk.com/empiresbattle_community)
-
-Join the community and be part of the QUARK revolution! 🚀
+- [Empire's Battle website](https://empiresbattle.com) · [Play on Telegram](https://t.me/EmpiresBattleBot)
+- [Telegram community](https://t.me/empiresbattle_chat) · [Telegram support](https://t.me/empiresbattle_support_bot)
+- [X](https://x.com/EmpiresBattle) · [YouTube](https://www.youtube.com/@empiresbattle) · [Instagram](https://www.instagram.com/empiresbattle) · [VK](https://vk.com/empiresbattle_community)
