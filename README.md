@@ -2,7 +2,7 @@
 
 <img src="https://yellow-narrow-turkey-189.mypinata.cloud/ipfs/bafkreigu3xti73ge2xeejjzimysgk6sczrcxwwil6sgtwbilifnmy24vx4" alt="QUARK logo" width="96">
 
-QUARK (QRK) is the in-game currency of [Empire's Battle](https://empiresbattle.com). Players earn QRK through virtual mining in the game.
+Quark (QRK) plays an important role in the [Empire's Battle](https://empiresbattle.com) in-game economy. It can be mined in the Mine and used for various in-game activities and mechanics, including item synthesis.
 
 ## Current token on TON mainnet
 
